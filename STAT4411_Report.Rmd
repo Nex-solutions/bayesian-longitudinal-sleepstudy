@@ -1,0 +1,362 @@
+---
+documentclass: article
+fontsize: 11pt
+papersize: letter
+geometry: [margin=.80in, top=.68in, bottom=.66in]
+output:
+  pdf_document:
+    latex_engine: pdflatex
+    highlight: null
+header-includes:
+  - |
+    ```{=latex}
+    \usepackage{amsmath,amssymb,booktabs,array,graphicx,xcolor,tikz,fancyhdr}
+    \usetikzlibrary{positioning,arrows.meta}
+    \definecolor{ink}{HTML}{14293C}
+    \definecolor{teal}{HTML}{087E80}
+    \definecolor{muted}{HTML}{496273}
+    \definecolor{pale}{HTML}{EDF5F6}
+    \AtBeginDocument{\hypersetup{colorlinks=true,urlcolor=teal,linkcolor=teal,pdftitle={Bayesian longitudinal models for reaction time},pdfauthor={Stanley Ahamefula Chibuzor and Patrick Uvwie}}}
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{5pt}
+    \raggedbottom
+    \newenvironment{tightcenter}{\par\begingroup\centering}{\par\endgroup}
+    \setlength{\headheight}{15pt}
+    \setlength{\footskip}{24pt}
+    \setlength{\abovedisplayskip}{8pt}
+    \setlength{\belowdisplayskip}{8pt}
+    \renewcommand{\arraystretch}{1.17}
+    \pagestyle{fancy}
+    \fancyhf{}
+    \fancyfoot[L]{\sffamily\footnotesize\color{muted}STAT 4411 \enspace\textbar\enspace Fall 2026}
+    \fancyfoot[R]{\sffamily\footnotesize\color{muted}\thepage\ / 7}
+    \renewcommand{\headrulewidth}{0pt}
+    \newcommand{\heading}[2]{\vspace*{1pt}{\sffamily\small\bfseries\color{teal}#1}\par\vspace{2pt}{\sffamily\huge\bfseries\color{ink}#2}\par\vspace{4pt}}
+    \newcommand{\subheading}[1]{\par\vspace{4pt}{\sffamily\large\bfseries\color{ink}#1}\par\vspace{1pt}}
+    \newcommand{\captext}[2]{{\small\textbf{#1.} #2}\par}
+    \newcommand{\callout}[1]{\par\vspace{3pt}{\setlength{\fboxsep}{10pt}\colorbox{pale}{\parbox{\dimexpr\linewidth-20pt\relax}{#1}}}\par\vspace{3pt}}
+    \newcommand{\ND}{\mathcal N}
+    \newcommand{\iid}{\overset{\mathrm{iid}}{\sim}}
+    \newcommand{\CrI}{\textrm{CrI}}
+    ```
+---
+
+<!-- Knit from this folder using rmarkdown::render("STAT4411_Report.Rmd").
+The tables and numeric summaries use the Analysis_Results CSVs; the helper code is embedded below, so no other .R file is needed to knit.
+To refit the models first, run STAT4411_all_code.R from this folder. -->
+
+```{r report-results, echo=FALSE, results='asis'}
+# ---- report table helpers (same code as Part 4 of STAT4411_all_code.R) ----
+result <- function(name) read.csv(file.path("Analysis_Results", paste0(name, ".csv")))
+fmt <- function(x, digits = 2) sprintf(paste0("%.", digits, "f"), x)
+ci <- function(d, scale = 1) paste0("[", fmt(d$lower * scale), ", ", fmt(d$upper * scale), "]")
+estimate <- function(d) paste(fmt(d$mean), ci(d))
+post <- result("posterior")
+reml <- result("reml")
+sens <- result("sensitivity")
+sim <- result("simulation_summary")
+tut <- result("tutorial_reproduction")
+check <- result("predictive_checks")
+cv <- result("loo_difference")
+subjects <- result("loo_subjects")
+pick <- function(d, model, variable) {
+  d[d$model == model & d$variable == variable, , drop = FALSE]
+}
+b <- pick(post, "RS", "beta")
+t <- pick(post, "RS", "tau1")
+r <- pick(reml, "RS", "beta")
+pp <- function(model, stat) check[check$model == model & check$statistic == stat, ]
+mx <- pp("RS", "max_rt")
+gibbs <- result("gibbs_conjugate")
+g <- subset(gibbs, variable == "beta")
+gain <- subjects[which.max(subjects$difference), ]
+loss <- subjects[which.min(subjects$difference), ]
+contrast <- subset(tut, variable == "beta[2]")
+values <- c(BetaMean=fmt(b$mean), BetaCI=ci(b), TauMean=fmt(t$mean), TauCI=ci(t),
+  DeltaCV=fmt(cv$delta_elpd), DeltaSE=fmt(cv$paired_se), CVWins=cv$subjects_favoring_RS,
+  RhoCI=ci(pick(post,"RS","rho")), RemlSlope=fmt(r$estimate), RemlCI=ci(r),
+  ChangeMean=fmt(7*b$mean), ChangeCI=ci(b,7), TutRhat=fmt(result("tutorial_diagnostics")$max_rhat,3),
+  TutBeta=fmt(contrast$mean), TutCI=ci(contrast), ObservedSD=fmt(pp("RS","slope_sd")$observed),
+  PpcRI=ci(pp("RI","slope_sd")), PpcRS=ci(pp("RS","slope_sd")),
+  SimBetaCover=sim$covered[sim$variable=="beta"], SimTauCover=sim$covered[sim$variable=="tau1"],
+  PostSlope=fmt(pick(sens,"days_2_to_9","beta")$mean), MaxObs=fmt(mx$observed), MaxTail=fmt(mx$tail),
+  GibbsMean=fmt(g$mean), GibbsRhat=fmt(max(gibbs$rhat),3), GibbsEss=fmt(min(gibbs$ess_bulk),0),
+  RemlRho=fmt(pick(reml,"RS","rho")$estimate), GibbsCI=ci(g), StrongSubject=gain$Subject, StrongGain=fmt(gain$difference),
+  WeakSubject=loss$Subject, WeakGain=fmt(loss$difference))
+labels <- c(alpha="Baseline mean $\\alpha$", beta="Population slope $\\beta$", sigma="Residual SD $\\sigma$",
+            tau0="Baseline SD $\\tau_0$", tau1="Slope SD $\\tau_1$", rho="Correlation $\\rho$")
+row_text <- function(...) paste(paste(..., sep=" & "), "\\\\", collapse="\n")
+param_rows <- function(fun) paste(vapply(names(labels), fun, character(1)), collapse="\n")
+posterior_rows <- param_rows(function(v) {
+  ri <- pick(post,"RI",v)
+  row_text(labels[[v]], if (nrow(ri)) estimate(ri) else "\\textemdash",
+           estimate(pick(post,"RS",v)), fmt(pick(reml,"RS",v)$estimate))
+})
+simulation_rows <- param_rows(function(v) {
+  d <- sim[sim$variable == v, ]
+  row_text(labels[[v]],fmt(d$truth),fmt(d$bias),fmt(d$rmse),d$covered,fmt(d$mean_width))
+})
+d <- result("diagnostics")
+cvs <- result("comparison")
+tut <- tut[match(c("beta[1]","beta[2]","sigma_e","sigma_u","sigma_w"),tut$variable), ]
+tlabels <- c("Grand mean $\\beta_0$","Contrast coefficient $\\beta_1$","Residual SD $\\sigma_e$",
+             "Subject SD $\\sigma_u$","Item SD $\\sigma_w$")
+scenarios <- c("RS","narrower","wider","days_2_to_9")
+slabels <- c("Days 0--9, original priors","Days 0--9, half scales","Days 0--9, double scales","Days 2--9, original priors")
+scenario_rows <- vapply(seq_along(scenarios), function(i) {
+  data <- if (i == 1) post else sens
+  row_text(slabels[i],estimate(pick(data,scenarios[i],"beta")),estimate(pick(data,scenarios[i],"tau1")))
+}, character(1))
+tables <- c(PosteriorRows=posterior_rows, SimRows=simulation_rows,
+  DiagnosticRows=row_text(d$model,fmt(d$max_rhat,3),fmt(d$min_bulk_ess,0),fmt(d$min_tail_ess,0),d$divergences,d$depth_limit),
+  LooRows=row_text(cvs$model,fmt(cvs$exact_elpd_loo),fmt(cvs$psis_elpd_loo),fmt(cvs$waic),fmt(cvs$max_pareto_k),cvs$n_waic_flags),
+  TutorialRows=row_text(tlabels, paste0(fmt(tut$paper_mean)," [",fmt(tut$paper_lower),", ",fmt(tut$paper_upper),"]"),estimate(tut)),
+  SensitivityRows=paste(scenario_rows,collapse="\n"))
+# ---- end helpers ----
+fields <- c(values, tables)
+cat("```{=latex}\n")
+for (key in names(fields)) {
+  cat(sprintf("\\newcommand{\\%s}{%s}\n", key, fields[[key]]))
+}
+cat("```\n\n")
+```
+
+```{=latex}
+\color{ink}
+{\sffamily\small\bfseries\color{teal}STAT 4411 PROJECT REPORT \quad\textbar\quad FALL 2026}\par
+\vspace{8pt}
+{\sffamily\fontsize{27}{31}\selectfont\bfseries Bayesian longitudinal models\\for reaction time}\par
+\vspace{4pt}
+{\sffamily\large Random intercepts and slopes in the \texttt{sleepstudy} data}\par
+\vspace{4pt}
+\textbf{Stanley Ahamefula Chibuzor} (202110532) \quad
+\textbf{Patrick Uvwie} (202151197)\\
+Memorial University of Newfoundland \quad\textbar\quad December 7, 2026
+
+\subheading{Abstract}
+We compare Bayesian linear mixed-effects models with a shared slope and with participant-specific slopes in 180 repeated reaction-time measurements from 18 participants. For the random-slope model, the posterior mean population slope was \BetaMean{} ms per recorded day (95\% credible interval \BetaCI), and the between-participant slope standard deviation was \TauMean{} ms/day. Allowing slopes to vary raised exact leave-one-participant-out expected log predictive density by \DeltaCV{}, but the paired SE of \DeltaSE{} means the evidence for better prediction is modest. A frequentist REML fit (Bates et al., 2015) gave a similar population slope. We check model fit, assess recovery on 24 simulated datasets, and reproduce published posterior estimates from Sorensen et al. (2016).
+
+\subheading{Research question and data}
+How much does mean reaction time change over recorded days, how much do participants differ in that change, and does allowing these differences improve prediction for a new participant? The data are from the most sleep-restricted group of Belenky et al. (2003), with a three-hour time-in-bed opportunity during restriction. Each participant contributes one average reaction time per day in milliseconds, recorded on days 0 through 9. Days 0--1 were adaptation and training, day 2 was baseline, and restriction began after day 2 (\texttt{lme4} documentation). We fit all 10 days and repeat the random-slope analysis using days 2--9.
+
+\begin{tightcenter}
+\includegraphics[width=.98\linewidth,height=2.97in,keepaspectratio]{Analysis_Results/fig_trajectories.pdf}
+\end{tightcenter}
+\captext{Figure 1}{The 18 individual reaction-time trajectories are shown in grey and the daily sample means in teal. Adaptation days are shaded and the dashed line marks day 2. The spread of trajectories grows over time, and several participants show abrupt changes.}
+```
+
+```{=latex}
+\newpage
+\heading{2 / Statistical model}{Mean trajectories and dependence}
+Let $y_{ij}$ be reaction time for participant $i$ on day $d_{ij}$ and put $x_{ij}=d_{ij}-2$, so the intercept is expected reaction time at the study baseline. Under the random-intercept and random-slope model (RS),
+\[
+y_{ij}=\alpha+\beta x_{ij}+b_{0i}+b_{1i}x_{ij}+\varepsilon_{ij},\qquad
+\varepsilon_{ij}\iid\ND(0,\sigma^2),\qquad \mathbf b_i\iid\ND_2(\mathbf 0,G),
+\]
+\[
+G=\begin{pmatrix}
+\tau_0^2 & \rho\tau_0\tau_1\\
+\rho\tau_0\tau_1 & \tau_1^2
+\end{pmatrix}.
+\]
+Here $\alpha$ is the population baseline mean, $\beta$ is mean change in ms/day, $\tau_0$ is the between-participant baseline SD, $\tau_1$ is the between-participant slope SD, and $\sigma$ is residual SD. Random effects and errors are independent. The random-intercept model (RI) sets $b_{1i}=0$ for every participant and has shared slope $\beta$.
+
+\begin{tightcenter}
+\begin{tikzpicture}[node distance=7mm and 7mm,>=Latex,
+ nodebox/.style={draw=teal,fill=pale,rounded corners=2pt,align=center,inner sep=6pt,
+ minimum height=9mm,font=\sffamily\small}]
+\node[nodebox] (fixed) {Population mean\\$\alpha,\beta$};
+\node[nodebox, right=of fixed] (hyper) {Between-person variation\\$\tau_0,\tau_1,\rho$};
+\node[nodebox, right=of hyper] (noise) {Residual variation\\$\sigma$};
+\node[nodebox, below=of hyper] (random) {One pair per participant\\$b_{0i},b_{1i}$};
+\node[nodebox, below=of random] (observed) {Repeated reaction times\\$y_{i1},\ldots,y_{iT}$};
+\draw[->,teal] (hyper)--(random);
+\draw[->,teal] (random)--(observed);
+\draw[->,teal] (fixed.south) |- (observed.west);
+\draw[->,teal] (noise.south) |- (observed.east);
+\end{tikzpicture}
+\end{tightcenter}
+\captext{Figure 2}{The same participant-level effects enter every measurement for that participant. The time covariate multiplies both the population slope and the participant's slope deviation.}
+
+For two distinct days from one participant, the model implies
+\[
+\operatorname{Cov}(y_{ij},y_{ik}\mid\alpha,\beta,G,\sigma)
+ =\tau_0^2+(x_{ij}+x_{ik})\rho\tau_0\tau_1+x_{ij}x_{ik}\tau_1^2.
+\]
+RI reduces this expression to $\tau_0^2$. RS lets covariance and marginal variance change with time. The residuals are conditionally independent given the random effects, following the longitudinal mixed-model formulation of Laird and Ware (1982).
+
+\subheading{Weakly informative priors}
+\begin{tightcenter}\small
+\begin{tabular}{@{}lll@{}}\toprule
+Parameter & Prior & Interpretation \\ \midrule
+$\alpha$ & $\ND(250,100^2)$ & Baseline reaction time in ms \\
+$\beta$ & $\ND(0,20^2)$ & Accommodates either slope direction in ms/day \\
+$\sigma,\tau_0$ & Half-$t_4(0,40)$ & Positive residual and between-person SDs in ms \\
+$\tau_1$ & Half-$t_4(0,10)$ & Positive between-person slope SD in ms/day \\
+$\rho$ & $p(\rho)=\tfrac34(1-\rho^2)$, $-1<\rho<1$ & Two-dimensional LKJ(2) correlation prior \\ \bottomrule
+\end{tabular}
+\end{tightcenter}
+The priors are independent on these parameters. Following Gelman (2006), the half-$t$ distributions allow small SDs and retain heavy right tails. The prior for $\rho$ mildly favors weaker correlations. In the sensitivity analysis, all half-$t$ scales are halved and doubled together.
+```
+
+```{=latex}
+\newpage
+\heading{3 / Bayesian computation}{Posterior and tutorial reproduction}
+Let $\theta=(\alpha,\beta,\sigma,\tau_0,\tau_1,\rho)$ and $X_i=Z_i=[\mathbf 1,\mathbf x_i]$ for RS. Conditional on $\mathbf b_i$, the participant likelihood is multivariate normal with mean $X_i(\alpha,\beta)^\top+Z_i\mathbf b_i$ and covariance $\sigma^2I$. Multiplying the observation densities by the random-effects densities and hyperprior gives
+\[
+p(\theta,\mathbf b\mid\mathbf y)\propto
+ p(\theta)\,\sigma^{-N}|G|^{-J/2}
+ \exp\left\{-\frac{1}{2\sigma^2}\sum_{i=1}^J
+ \|\mathbf y_i-X_i(\alpha,\beta)^\top-Z_i\mathbf b_i\|^2
+ -\frac12\sum_{i=1}^J\mathbf b_i^\top G^{-1}\mathbf b_i\right\}.
+\]
+Here $N=180$ and $J=18$. For RI, $Z_i=\mathbf 1$ and the random effect has scalar variance $\tau_0^2$. Because $Z_i\mathbf b_i$ and the error are independent Gaussian terms, their covariances add. Integrating out $\mathbf b_i$ therefore yields
+\[
+p(\theta\mid\mathbf y)\propto p(\theta)\prod_{i=1}^J
+ \ND_{T_i}\left(\mathbf y_i\mid X_i(\alpha,\beta)^\top,\ 
+ V_i=Z_iGZ_i^\top+\sigma^2I\right).
+\]
+
+\subheading{Stan and R implementation}
+For the balanced study design, the unit constant vector and the normalized centered day vector span the column space of $X_i$. Projecting each trajectory onto those two directions gives a bivariate normal likelihood. The other $T_i-2$ orthogonal contrasts have mean zero and common variance $\sigma^2$, so their likelihood depends on their residual sum of squares. This evaluates the same Gaussian likelihood with a $2\times2$ covariance per participant. The R script checks the projected log density against direct evaluation of $V_i$.
+
+Stan uses the No-U-Turn Sampler (NUTS), an adaptive Hamiltonian Monte Carlo algorithm. We ran four chains, each with 1,000 warmup and 1,000 retained iterations for the full-data fits. Exact cross-validation and simulation each retained 500 draws per chain per fit after 500 warmup iterations. We report posterior means and equal-tailed 95\% credible intervals. We assess rank-normalized $\widehat R$, bulk and tail effective sample sizes (ESS), divergences, tree depth and trace plots (Vasishth et al., 2018).
+
+The accompanying hand-coded Gibbs sampler fits a conjugate variant with independent random intercepts and slopes and inverse-gamma variance priors. It alternates conditional normal updates for the coefficients with inverse-gamma updates for the variances. Its mean slope is \GibbsMean{} ms/day (95\% CrI \GibbsCI). Its largest $\widehat R$ was \GibbsRhat{} and smallest bulk ESS \GibbsEss{}, adequate for the slope but slower than NUTS.
+
+\subheading{Reproducing Table 3 from Sorensen et al. (2016)}
+We refit the tutorial's crossed random-intercepts model on 547 head-noun reading times from 37 subjects and 15 items (Gibson and Wu, 2013). The response is log reading time and the contrast is $-1$ for subject relatives and $+1$ for object relatives. We use the original flat priors for this replication and a non-centered parameterization, retaining 6,000 NUTS draws. With this coding the object-minus-subject contrast is $2\beta_1$.
+
+\begin{tightcenter}\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Quantity & Published mean [95\% CrI] & Refit mean [95\% CrI] \\ \midrule
+\TutorialRows
+\bottomrule\end{tabular}
+\end{tightcenter}
+\captext{Table 1}{Published values are rounded to two decimals. Both intervals for the contrast coefficient include zero. The largest $\widehat R$ in this refit was \TutRhat.}
+```
+
+```{=latex}
+\newpage
+\heading{4 / Real-data results}{Estimated change in reaction time}
+\begin{tightcenter}\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Parameter & RI posterior & RS posterior & RS REML \\ \midrule
+\PosteriorRows
+\bottomrule\end{tabular}
+\end{tightcenter}
+\captext{Table 2}{Bayesian posterior means [95\% equal-tailed credible intervals] and \texttt{lme4} restricted maximum likelihood (REML) estimates. Variability parameters are standard deviations. Correlation is unitless.}
+
+Under RS, reaction time increased by an estimated \BetaMean{} ms for each recorded day, with a 95\% credible interval of \BetaCI{} ms/day. The day 9 minus day 2 difference on the fitted population line was \ChangeMean{} ms (95\% CrI \ChangeCI). These estimates describe the fitted trajectory for this group. The between-participant slope SD was \TauMean{} ms/day (95\% CrI \TauCI), so participants varied appreciably around the average trend. The interval for the intercept--slope correlation (\RhoCI) spans zero, leaving its magnitude and direction uncertain.
+
+The \texttt{lme4} RS slope was \RemlSlope{} ms/day (Wald 95\% confidence interval \RemlCI), close to the Bayesian estimate; the REML correlation (\RemlRho) is larger than the posterior mean, plausibly because the prior shrinks a poorly determined correlation toward zero. With a balanced common schedule, both REML models estimate the same population slope. RI concentrates its uncertainty around the common slope and absorbs more within-person variation into $\sigma$. RS reports a wider interval for the population slope and a smaller residual SD.
+
+\subheading{Sampling diagnostics}
+\begin{tightcenter}\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Fit & Max. $\widehat R$ & Min. bulk ESS & Min. tail ESS & Divergences & Depth limit \\ \midrule
+\DiagnosticRows
+\bottomrule\end{tabular}
+\end{tightcenter}
+\captext{Table 3}{Diagnostics for the reported parameters. Depth limit is the number of post-warmup transitions at tree depth 12.}
+
+\begin{tightcenter}
+\includegraphics[width=.98\linewidth,height=2.05in,keepaspectratio]{Analysis_Results/fig_trace.pdf}
+\end{tightcenter}
+\captext{Figure 3}{First 350 retained iterations from each of four chains, for the mean slope and the between-participant slope SD. The chains overlap across the sampled ranges.}
+```
+
+```{=latex}
+\newpage
+\heading{5 / Model assessment}{Predicting a new participant}
+For each model, we left out all measurements for one participant, refit using the other 17 participants, and evaluated the joint predictive density of the withheld trajectory. The unseen random effects are integrated out as in $V_i$ on page 3. The log predictive score is
+\[
+\ell_i = \log\!\left( \frac1S\sum_{s=1}^S
+ p(\mathbf y_i\mid\theta_{-i}^{(s)}) \right),
+\qquad \widehat{\mathrm{elpd}}_{\mathrm{LOO}}=\sum_i\ell_i .
+\]
+We also compute WAIC and Pareto-smoothed importance sampling LOO (PSIS-LOO) using the same participant-level marginal likelihood (Vehtari et al., 2017).
+
+\begin{tightcenter}\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Model & Exact LOO elpd $\uparrow$ & PSIS elpd $\uparrow$ & WAIC $\downarrow$ & Max. Pareto $k$ & WAIC flags \\ \midrule
+\LooRows
+\bottomrule\end{tabular}
+\end{tightcenter}
+\captext{Table 4}{Expected log predictive density (elpd) is summed over 18 participants. WAIC flags count participant-level posterior log-likelihood variances above 0.4.}
+
+RS gained \DeltaCV{} elpd units (paired SE \DeltaSE) and had a higher predictive score for \CVWins{} of 18 held-out participants. The paired SE is $\sqrt{18\,\mathrm{Var}_i(\ell_{i,\mathrm{RS}}-\ell_{i,\mathrm{RI}})}$, with variance estimated across participants. The gain varied across participants, from \WeakGain{} (participant \WeakSubject) to \StrongGain{} (participant \StrongSubject). For RS the maximum Pareto $k$ was 0.84, above the 0.70 warning threshold, and both models had WAIC flags. We base the comparison on the exact refits.
+
+\begin{tightcenter}
+\includegraphics[width=.98\linewidth,height=1.65in,keepaspectratio]{Analysis_Results/fig_loo.pdf}
+\end{tightcenter}
+\captext{Figure 4}{Each point is one participant's held-out score difference. Positive values indicate better joint trajectory prediction under RS.}
+
+\begin{tightcenter}
+\includegraphics[width=.98\linewidth,height=1.65in,keepaspectratio]{Analysis_Results/fig_predictive.pdf}
+\end{tightcenter}
+\captext{Figure 5}{Posterior predictive distributions for the SD of 18 separately fitted OLS slopes. The observed SD (dashed line) is \ObservedSD{} ms/day. The central 95\% predictive intervals are \PpcRI{} for RI and \PpcRS{} for RS.}
+```
+
+```{=latex}
+\newpage
+\heading{6 / Numerical experiment}{Parameter recovery and sensitivity}
+\subheading{Simulation design}
+We generated 24 independent datasets with the same days and 18-participant layout as \texttt{sleepstudy}. Each used the RS data model and fixed true parameters below. We drew new correlated participant effects and Gaussian errors for every dataset, then refit the original Bayesian model. Bias is the average posterior mean minus the true value. RMSE is the square root of the average squared estimation error. We counted the equal-tailed 95\% credible intervals containing the true value.
+
+\begin{tightcenter}\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Parameter & Truth & Bias & RMSE & Covered / 24 & Mean interval width \\ \midrule
+\SimRows
+\bottomrule\end{tabular}
+\end{tightcenter}
+\captext{Table 5}{Recovery summaries across 24 independently generated datasets at one parameter setting.}
+
+\begin{tightcenter}
+\includegraphics[width=.98\linewidth,height=2.05in,keepaspectratio]{Analysis_Results/fig_simulation.pdf}
+\end{tightcenter}
+\captext{Figure 6}{Posterior estimates and 95\% credible intervals for the population slope and the between-participant slope SD. Dashed lines mark the generating values. Orange intervals miss the corresponding value.}
+
+The population slope was covered in \SimBetaCover{} datasets and the slope SD in \SimTauCover. The correlation is estimated with considerable uncertainty from 18 participants, as shown by the width of its posterior intervals. With 24 replicates at a single parameter setting, coverage counts are descriptive and vary substantially across repeated experiments.
+
+\subheading{Prior scale and analysis window}
+\begin{tightcenter}\small
+\begin{tabular}{@{}lrr@{}}\toprule
+RS fit & Population slope (ms/day) & Between-participant slope SD (ms/day) \\ \midrule
+\SensitivityRows
+\bottomrule\end{tabular}
+\end{tightcenter}
+\captext{Table 6}{Posterior means [95\% credible intervals]. The prior-scale changes apply to all SD parameters together. The days 2--9 fit uses the original priors.}
+```
+
+```{=latex}
+\newpage
+\heading{7 / Discussion}{Findings and limitations}
+Reaction times generally increased over recorded days, and the increase varied across participants. The Bayesian and REML population slopes were close. The random-slope model better reproduced the observed spread in participant slopes and earned a higher total held-out log score for predicting complete trajectories of new participants. The paired standard error was substantial relative to the estimated gain. The correlation between baseline differences and changes was poorly determined.
+
+The datasets simulated under the model indicate that the approach recovered the main slope and slope dispersion reasonably well at the chosen generating values. The real-data analysis depends on a straight-line trajectory, Gaussian random effects, constant residual variance and independent residuals conditional on participant effects. The observed maximum daily reaction time was \MaxObs{} ms. In the RS predictive replicates, the probability of a maximum at least this large was \MaxTail. A nonlinear trajectory, serially correlated errors or a heavier-tailed observation model such as those discussed by Rosa et al. (2004) would address distinct possible departures from these assumptions.
+
+The first two days were training and adaptation. Leaving them out changed the estimated trend to \PostSlope{} ms/day, compared with \BetaMean{} in the full dataset. Both fits describe within-group trends. The dataset contains one selected restriction arm, so these trends cannot isolate a causal effect relative to a control group. Predictions here target an unseen participant from a comparable group over the same schedule. The accompanying R scripts with embedded Stan models provide the seeds, model code, CSV results and plotting commands.
+
+\subheading{References}
+{\small\setlength{\parskip}{5pt}
+Bates, D., Mächler, M., Bolker, B., \& Walker, S. (2015). Fitting linear mixed-effects models using lme4. \emph{Journal of Statistical Software, 67}(1), 1--48. \href{https://doi.org/10.18637/jss.v067.i01}{doi:10.18637/jss.v067.i01}. Dataset documentation: \href{https://lme4.github.io/lme4/reference/sleepstudy.html}{\texttt{sleepstudy}}.
+
+Belenky, G., Wesensten, N. J., Thorne, D. R., Thomas, M. L., Sing, H. C., Redmond, D. P., Russo, M. B., \& Balkin, T. J. (2003). Patterns of performance degradation and restoration during sleep restriction and subsequent recovery: A sleep dose-response study. \emph{Journal of Sleep Research, 12}(1), 1--12. \href{https://doi.org/10.1046/j.1365-2869.2003.00337.x}{doi:10.1046/j.1365-2869.2003.00337.x}.
+
+Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. \emph{Bayesian Analysis, 1}(3), 515--534. \href{https://doi.org/10.1214/06-BA117A}{doi:10.1214/06-BA117A}.
+
+Gibson, E., \& Wu, H. H. I. (2013). Processing Chinese relative clauses in context. \emph{Language and Cognitive Processes, 28}(1--2), 125--155. \href{https://doi.org/10.1080/01690965.2010.536656}{doi:10.1080/01690965.2010.536656}.
+
+Laird, N. M., \& Ware, J. H. (1982). Random-effects models for longitudinal data. \emph{Biometrics, 38}(4), 963--974. \href{https://doi.org/10.2307/2529876}{doi:10.2307/2529876}.
+
+Rosa, G. J. M., Gianola, D., \& Padovani, C. R. (2004). Bayesian longitudinal data analysis with mixed models and thick-tailed distributions using MCMC. \emph{Journal of Applied Statistics, 31}(7), 855--873. \href{https://doi.org/10.1080/0266476042000214538}{doi:10.1080/0266476042000214538}.
+
+Sorensen, T., Hohenstein, S., \& Vasishth, S. (2016). Bayesian linear mixed models using Stan: A tutorial for psychologists, linguists, and cognitive scientists.\
+\emph{The Quantitative Methods for Psychology, 12}(3), 175--200. \href{https://doi.org/10.20982/tqmp.12.3.p175}{doi:10.20982/tqmp.12.3.p175}.
+
+Vasishth, S., Nicenboim, B., Beckman, M. E., Li, F., \& Kong, E. J. (2018). Bayesian data analysis in the phonetic sciences: A tutorial introduction. \emph{Journal of Phonetics, 71}, 147--161. \href{https://doi.org/10.1016/j.wocn.2018.07.008}{doi:10.1016/j.wocn.2018.07.008}.
+
+Vehtari, A., Gelman, A., \& Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out cross-validation and WAIC. \emph{Statistics and Computing, 27}, 1413--1432. \href{https://doi.org/10.1007/s11222-016-9696-4}{doi:10.1007/s11222-016-9696-4}.
+}
+```
